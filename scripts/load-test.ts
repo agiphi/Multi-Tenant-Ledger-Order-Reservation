@@ -22,6 +22,15 @@ function parseArgValue(args: string[], flag: string): string | undefined {
   return undefined;
 }
 
+function findPositionalUrl(args: string[]): string | undefined {
+  for (const arg of args) {
+    if (arg.startsWith('http://') || arg.startsWith('https://')) {
+      return arg;
+    }
+  }
+  return undefined;
+}
+
 function toPositiveInt(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
   const parsed = Number(value);
@@ -30,11 +39,13 @@ function toPositiveInt(value: string | undefined, fallback: number): number {
 
 function loadConfig(): CliConfig {
   const args = process.argv.slice(2);
+  const defaultPort = process.env.PORT || '3000';
   const rawUrl =
     parseArgValue(args, '--url') ??
+    findPositionalUrl(args) ??
     process.env.TARGET_URL ??
     process.env.BASE_URL ??
-    'http://localhost:3000';
+    `http://localhost:${defaultPort}`;
 
   const parsedUrl = new URL(rawUrl);
   if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
@@ -80,6 +91,7 @@ function percentile(sorted: number[], pct: number): number {
 
 async function sendSingleRequest(config: CliConfig, index: number): Promise<{
   ok: boolean;
+  statusKey: string;
   latencyMs: number;
   error?: string;
 }> {
@@ -110,14 +122,16 @@ async function sendSingleRequest(config: CliConfig, index: number): Promise<{
     }
 
     const latencyMs = performance.now() - start;
+    const statusKey = String(response.status);
     if (response.ok) {
       await response.arrayBuffer();
-      return { ok: true, latencyMs };
+      return { ok: true, statusKey, latencyMs };
     }
 
     const text = await response.text().catch(() => '');
     return {
       ok: false,
+      statusKey,
       latencyMs,
       error: `HTTP ${response.status}: ${text.slice(0, 200)}`,
     };
@@ -125,6 +139,7 @@ async function sendSingleRequest(config: CliConfig, index: number): Promise<{
     const latencyMs = performance.now() - start;
     return {
       ok: false,
+      statusKey: 'network_error',
       latencyMs,
       error: err?.message ? String(err.message) : String(err),
     };
@@ -134,6 +149,7 @@ async function sendSingleRequest(config: CliConfig, index: number): Promise<{
 async function main() {
   const config = loadConfig();
   const latencies: number[] = [];
+  const statusCounts: Record<string, number> = {};
   const sampleErrors = new Set<string>();
   let succeeded = 0;
   let failed = 0;
@@ -151,6 +167,7 @@ async function main() {
 
       const result = await sendSingleRequest(config, current);
       latencies.push(result.latencyMs);
+      statusCounts[result.statusKey] = (statusCounts[result.statusKey] ?? 0) + 1;
       if (result.ok) {
         succeeded += 1;
       } else {
@@ -182,6 +199,7 @@ async function main() {
     total_requests: config.totalRequests,
     succeeded,
     failed,
+    status_counts: statusCounts,
     elapsed_ms: Number(totalElapsedMs.toFixed(2)),
     approx_rps: Number(rps.toFixed(2)),
     latency_ms: {
