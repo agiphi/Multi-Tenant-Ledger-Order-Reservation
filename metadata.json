@@ -1,0 +1,6 @@
+{
+  "name": "Multi-Tenant Ledger & Order Reservation",
+  "description": "Multi-tenant ledger and order-reservation service backed by PostgreSQL.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
